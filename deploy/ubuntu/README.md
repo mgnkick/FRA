@@ -1,58 +1,69 @@
 # FRA Server on Ubuntu 24.04
 
-This deployment recipe is for the **development control-plane prototype**, not production remote access.
+Development deployment target: `192.168.110.118`.
+Public endpoint planned: `https://fdm.freedom1.ru:8091`.
 
-## Target
+## Network layout
 
-The intended host selected for the first internal deployment is `192.168.110.118`.
-The container listens on `127.0.0.1:8091` on the host and port `8080` inside Docker.
-It does not publish a LAN-facing port. Put an HTTPS reverse proxy in front of it before any client sends bearer tokens.
+- LAN clients: `https://192.168.110.118:8091` (certificate must be trusted and valid for this address, or use the DNS name internally).
+- Internet clients: `https://fdm.freedom1.ru:8091`.
+- Nginx terminates TLS on TCP port `8091`.
+- Docker publishes the FRA API only on `127.0.0.1:18091`, forwarded to container port `8080`.
+- Existing FDM website listeners/routes on ports 80/443 are not changed.
 
-## Important limitations
+Do not expose container port 8080 or host port 18091 to the LAN/Internet. Do not send bearer tokens over plain HTTP.
 
-- Device directory, requests and decisions are in-memory and disappear on restart.
-- Host and operator authentication use shared environment tokens, not individual accounts.
-- There is no RBAC/ACL, session ticket, Host/Client GUI, screen stream, input channel, or relay.
-- The current Host polling endpoint can return the same unanswered request repeatedly.
-- Do not use this prototype for unattended access or expose it directly to a network.
+## Important prototype limitations
 
-## Prepare on the Ubuntu host
+- Authentication still uses shared Host and Operator environment tokens. Per-device pairing and user accounts are not implemented yet.
+- The API has no production RBAC/ACL, rate limiting or remote-screen transport.
+- Do not use this prototype for unattended access or expose it without a trusted TLS reverse proxy.
 
-Install Docker Engine and the Compose plugin if they are not already installed. Then:
+## Prepare / update on the Ubuntu host
+
+Use the canonical FRA repository (not the older RDP shortcut utility repository):
 
 ```bash
 sudo mkdir -p /opt/fra-server
 sudo chown "$USER":"$USER" /opt/fra-server
-git clone --branch fra/product https://github.com/mgnkick/freedom_rdp_app.git /opt/fra-server/app
+git clone https://github.com/mgnkick/FRA.git /opt/fra-server/app
 cd /opt/fra-server/app
-cp deploy/ubuntu/.env.example deploy/ubuntu/.env
 ```
 
-Generate two different secrets and place them in `deploy/ubuntu/.env`:
+For an existing checkout, update it with `git pull` after confirming its remote is `https://github.com/mgnkick/FRA.git`.
+
+Create deployment secrets if this is a fresh deployment:
 
 ```bash
+cp deploy/ubuntu/.env.example deploy/ubuntu/.env
 openssl rand -hex 32
 openssl rand -hex 32
 chmod 600 deploy/ubuntu/.env
 ```
 
-Do not paste real tokens into chat, Git, screenshots, or shell history. Keep the two generated values separate and replace the example placeholders.
+Put two different generated values in `deploy/ubuntu/.env`. Never commit or share the real values.
 
 ## Build and start
 
 ```bash
 docker compose -f deploy/ubuntu/docker-compose.yml --env-file deploy/ubuntu/.env up -d --build
 docker compose -f deploy/ubuntu/docker-compose.yml ps
-curl -fsS http://127.0.0.1:8091/health
+curl -fsS http://127.0.0.1:18091/health
 ```
 
-Expected health response includes `"status":"ok"`.
+The health check is local-only and does not validate TLS or remote support functionality.
 
-## Reverse proxy
+## Nginx
 
-Configure the existing Nginx instance with a dedicated internal hostname and a valid TLS certificate trusted by the workstations. Proxy HTTPS traffic to `http://127.0.0.1:8091`. Do not reuse the FDM hostname or its existing application route. Do not configure plain HTTP access for API clients.
+A reference server block is provided in `nginx-fra-8091.conf.example`. Before enabling it:
 
-After configuring Nginx, validate the certificate chain and confirm that the API is reachable only over HTTPS from the intended LAN/VPN. The app itself currently has no TLS listener.
+1. Install/obtain a valid TLS certificate for `fdm.freedom1.ru`; the private key must remain on the server.
+2. Set `ssl_certificate` and `ssl_certificate_key` to the actual certificate paths.
+3. Ensure TCP 8091 is allowed by the host firewall and forwarded by the edge router to this server.
+4. Validate the config with `sudo nginx -t`, then reload Nginx.
+5. Verify from outside the LAN that `https://fdm.freedom1.ru:8091/health` responds with a healthy status.
+
+For LAN clients, internal DNS should resolve `fdm.freedom1.ru` to `192.168.110.118` (split DNS). This lets the same TLS certificate work both inside and outside the office. If internal DNS is unavailable, use a certificate that also covers the LAN name/address; do not disable certificate validation.
 
 ## Operations
 
@@ -61,5 +72,3 @@ docker compose -f deploy/ubuntu/docker-compose.yml logs -f fra-server
 docker compose -f deploy/ubuntu/docker-compose.yml restart fra-server
 docker compose -f deploy/ubuntu/docker-compose.yml down
 ```
-
-Do not treat a successful `/health` response as proof that remote support is functional. The Host and Client applications and secure session transport are still to be implemented.
