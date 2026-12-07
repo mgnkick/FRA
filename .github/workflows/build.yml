@@ -15,6 +15,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet build src/Fra.Core/Fra.Core.csproj -c Release
+      - run: dotnet run --project tests/Fra.Core.Tests/Fra.Core.Tests.csproj -c Release
       - run: dotnet build src/Fra.Server/Fra.Server.csproj -c Release
   windows-desktop:
     name: Windows x64 Desktop app
