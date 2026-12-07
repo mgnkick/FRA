@@ -72,10 +72,11 @@ app.MapGet("/api/hosts/{deviceId}/requests/next", (string deviceId, HttpRequest 
 
 app.MapPost("/api/requests/{requestId:guid}/decision", (Guid requestId, ConsentDecision decision, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (tokens.Authenticate(http, "host", "admin") is null) return Results.Unauthorized();
-    return directory.Decide(requestId, decision.Approved)
+    var token = tokens.Authenticate(http, "host", "admin");
+    if (token is null) return Results.Unauthorized();
+    return directory.Decide(requestId, decision.Approved, token.Role == "host" ? token.DeviceId : null)
         ? Results.Ok(new { accepted = true })
-        : Results.NotFound(new { error = "Request not found, expired or already answered." });
+        : Results.NotFound(new { error = "Request not found, expired, outside token scope or already answered." });
 });
 
 app.Run();
@@ -208,12 +209,14 @@ public sealed class CorporateDirectory
         }
     }
 
-    public bool Decide(Guid id, bool approved)
+    public bool Decide(Guid id, bool approved, string? scopedDeviceId)
     {
         lock (_gate)
         {
             RemoveExpiredRequests();
-            if (!_requests.ContainsKey(id) || _decisions.ContainsKey(id)) return false;
+            if (!_requests.TryGetValue(id, out var request) || _decisions.ContainsKey(id)) return false;
+            if (!string.IsNullOrWhiteSpace(scopedDeviceId) &&
+                !request.DeviceId.Equals(scopedDeviceId, StringComparison.OrdinalIgnoreCase)) return false;
             _decisions[id] = approved; Save(); return true;
         }
     }
