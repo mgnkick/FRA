@@ -29,6 +29,7 @@ internal sealed class MainForm : Form
     private readonly TextBox displayName = new() { Text = Environment.MachineName, Width = 260 };
     private readonly TextBox operatorName = new() { Text = Environment.UserName, Width = 260 };
     private readonly TextBox organization = new() { Text = "Фридом", Width = 260 };
+    private readonly ComboBox theme = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
     private readonly CheckBox enableHost = new() { Text = "Host — принимать запросы на этот компьютер", AutoSize = true };
     private readonly CheckBox enableClient = new() { Text = "Client — подключаться к другим компьютерам", AutoSize = true };
     private readonly TabControl tabs = new() { Dock = DockStyle.Fill };
@@ -76,6 +77,9 @@ internal sealed class MainForm : Form
         AddRow(settings, "Имя компьютера", displayName);
         AddRow(settings, "Имя специалиста", operatorName);
         AddRow(settings, "Организация", organization);
+        theme.Items.AddRange(new object[] { "Системная", "Светлая", "Тёмная" });
+        AddRow(settings, "Цветовая схема", theme);
+        theme.SelectedIndexChanged += (_, _) => ApplyTheme();
 
         var configTab = new TabPage("Настройки") { BackColor = Color.FromArgb(22, 27, 31), ForeColor = ForeColor, AutoScroll = true };
         var configStack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(18) };
@@ -159,8 +163,11 @@ internal sealed class MainForm : Form
             displayName.Text = string.IsNullOrWhiteSpace(s.DisplayName) ? Environment.MachineName : s.DisplayName;
             operatorName.Text = string.IsNullOrWhiteSpace(s.OperatorName) ? Environment.UserName : s.OperatorName;
             organization.Text = s.Organization;
+            theme.SelectedIndex = s.Theme switch { "Light" => 1, "Dark" => 2, _ => 0 };
         }
         catch { enableHost.Checked = enableClient.Checked = true; }
+        if (theme.SelectedIndex < 0) theme.SelectedIndex = 0;
+        ApplyTheme();
         ApplyRoles();
     }
 
@@ -173,9 +180,46 @@ internal sealed class MainForm : Form
         }
         Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
         File.WriteAllText(settingsPath, JsonSerializer.Serialize(new AppSettings(enableHost.Checked, enableClient.Checked,
-            server.Text.Trim(), deviceId.Text.Trim(), displayName.Text.Trim(), operatorName.Text.Trim(), organization.Text.Trim())));
+            server.Text.Trim(), deviceId.Text.Trim(), displayName.Text.Trim(), operatorName.Text.Trim(), organization.Text.Trim(),
+            theme.SelectedIndex switch { 1 => "Light", 2 => "Dark", _ => "System" })));
         ApplyRoles();
         MessageBox.Show("Выбор ролей сохранён.", "Freedom Remote Assistant", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void ApplyTheme()
+    {
+        bool dark = theme.SelectedIndex == 2 ||
+            (theme.SelectedIndex == 0 && Application.UserAppDataRegistry.GetValue("ThemeDark", 0) is int v && v == 1);
+        Color background = dark ? Color.FromArgb(22, 27, 31) : Color.FromArgb(248, 250, 249);
+        Color surface = dark ? Color.FromArgb(35, 44, 48) : Color.FromArgb(232, 239, 235);
+        Color foreground = dark ? Color.FromArgb(235, 242, 238) : Color.FromArgb(30, 40, 35);
+        BackColor = background;
+        ForeColor = foreground;
+        ApplyThemeToControls(this, background, surface, foreground, dark);
+        Invalidate(true);
+    }
+
+    private static void ApplyThemeToControls(Control parent, Color background, Color surface, Color foreground, bool dark)
+    {
+        foreach (Control control in parent.Controls)
+        {
+            control.ForeColor = foreground;
+            if (control is TabPage || control is Form || control is Panel || control is TableLayoutPanel ||
+                control is FlowLayoutPanel || control is GroupBox)
+                control.BackColor = control is TabPage ? background : surface;
+            else if (control is TextBoxBase || control is ComboBox || control is ListView)
+            {
+                control.BackColor = dark ? Color.FromArgb(18, 22, 25) : Color.White;
+                control.ForeColor = foreground;
+            }
+            else if (control is Button)
+            {
+                control.BackColor = dark ? Color.FromArgb(48, 61, 58) : Color.FromArgb(220, 235, 226);
+                control.ForeColor = foreground;
+                control.FlatStyle = FlatStyle.Flat;
+            }
+            ApplyThemeToControls(control, background, surface, foreground, dark);
+        }
     }
 
     private void ApplyRoles()
@@ -323,7 +367,7 @@ internal sealed class MainForm : Form
     }
 
     private sealed record AppSettings(bool HostEnabled, bool ClientEnabled, string ServerUrl,
-        string DeviceId, string DisplayName, string OperatorName, string Organization);
+        string DeviceId, string DisplayName, string OperatorName, string Organization, string Theme = "System");
     private sealed record DeviceInfo(string DeviceId, string DisplayName, DateTimeOffset LastSeenUtc, bool Online);
     private sealed record SupportRequest(Guid RequestId, string DeviceId, string OperatorName,
         string Organization, DateTimeOffset CreatedUtc, DateTimeOffset ExpiresUtc);
