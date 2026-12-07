@@ -1,3 +1,21 @@
 # Freedom Remote Assistant
 
-Native C#/.NET 8 remote support application. Host and Client roles are combined into one Windows application. The repository is being initialized with the first product implementation.
+**FRA** — самостоятельный продукт удалённой поддержки на C#/.NET 8 для Windows 10/11 и локальной инфраструктуры.
+
+## Состав проекта
+- `src/Fra.Core` — протокол, разрешения и конечный автомат сессии.
+- `src/Fra.Server` — корпоративный control-plane API.
+- `src/Fra.Desktop` — единое Windows-приложение с ролями Host и Client.
+- `deploy/ubuntu` — контейнерное развёртывание сервера.
+- `tests/Fra.Core.Tests` — проверки ядра.
+
+## Принцип работы
+Host регистрирует компьютер в локальном каталоге. Client специалиста получает список разрешённых устройств, создаёт запрос. Host показывает запрос пользователю и ждёт явного согласия.
+
+## Текущее состояние
+Это ранний прототип управляющего канала. Передача экрана, удалённое управление, файловый обмен, production-аутентификация, ACL и TLS-развёртывание ещё требуют реализации. Не выставлять текущий сервер в недоверенную сеть.
+
+## Сборка
+GitHub Actions собирает self-contained Windows x64 приложение `FreedomRemoteAssistant.exe`.
+
+См. `docs/ARCHITECTURE.md`, `docs/PRODUCT.md`, `docs/SECURITY.md` и `docs/ROADMAP.md`.
