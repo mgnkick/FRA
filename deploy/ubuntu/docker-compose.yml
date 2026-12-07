@@ -10,7 +10,7 @@ services:
       ASPNETCORE_URLS: http://0.0.0.0:8080
       FRA_DATA_FILE: /data/fra-directory.json
     ports:
-      - "127.0.0.1:18091:8080"
+      - "192.168.110.118:8091:8080"
     security_opt:
       - no-new-privileges:true
     read_only: true
