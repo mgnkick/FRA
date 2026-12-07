@@ -98,10 +98,11 @@ public sealed class TokenStore
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
         lock (_gate)
         {
-            if (!File.Exists(_path)) return null;
             try
             {
-                var records = JsonSerializer.Deserialize<List<TokenRecord>>(File.ReadAllText(_path)) ?? [];
+                var records = File.Exists(_path)
+                    ? JsonSerializer.Deserialize<List<TokenRecord>>(File.ReadAllText(_path)) ?? []
+                    : [];
                 var record = records.FirstOrDefault(x => x.RevokedUtc is null &&
                     CryptographicOperations.FixedTimeEquals(Convert.FromHexString(x.Hash), Convert.FromHexString(hash)));
                 if (record is not null)
