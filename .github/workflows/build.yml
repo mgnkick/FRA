@@ -27,6 +27,12 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet restore src/Fra.Desktop/Fra.Desktop.csproj -r win-x64
       - run: dotnet publish src/Fra.Desktop/Fra.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - name: Publish compact framework-dependent build
+        run: dotnet publish src/Fra.Desktop/Fra.Desktop.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish-compact
+      - name: Package compact build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish-compact\* -DestinationPath artifacts\Freedom-Remote-Assistant-Compact-win-x64.zip -CompressionLevel Optimal
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
       - name: Build Windows installer
@@ -44,4 +50,9 @@ jobs:
         with:
           name: Freedom-Remote-Assistant-Portable-x64
           path: publish/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Freedom-Remote-Assistant-Compact-x64
+          path: artifacts/Freedom-Remote-Assistant-Compact-win-x64.zip
           if-no-files-found: error
