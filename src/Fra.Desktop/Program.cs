@@ -20,7 +20,8 @@ internal sealed class MainForm : Form
     private readonly string settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Freedom", "FRA", "settings.json");
-    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly HttpClient hostHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly HttpClient clientHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly TextBox server = new() { Text = "http://127.0.0.1:8091", Width = 360 };
     private readonly TextBox hostToken = new() { UseSystemPasswordChar = true, Width = 360 };
     private readonly TextBox operatorToken = new() { UseSystemPasswordChar = true, Width = 360 };
@@ -131,7 +132,7 @@ internal sealed class MainForm : Form
         hostTimer.Tick += async (_, _) => await PollHostAsync();
 
         LoadSettings();
-        FormClosed += (_, _) => { hostTimer.Stop(); http.Dispose(); };
+        FormClosed += (_, _) => { hostTimer.Stop(); hostHttp.Dispose(); clientHttp.Dispose(); };
     }
 
     private static void AddRow(TableLayoutPanel panel, string caption, Control input)
@@ -200,8 +201,12 @@ internal sealed class MainForm : Form
     }
 
     private string Url(string path) => server.Text.TrimEnd('/') + "/" + path;
-    private void Auth(bool host) => http.DefaultRequestHeaders.Authorization =
-        new AuthenticationHeaderValue("Bearer", (host ? hostToken.Text : operatorToken.Text).Trim());
+    private void Auth(bool host)
+    {
+        var target = host ? hostHttp : clientHttp;
+        target.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", (host ? hostToken.Text : operatorToken.Text).Trim());
+    }
 
     private async Task StartHostAsync()
     {
@@ -211,7 +216,7 @@ internal sealed class MainForm : Form
         try
         {
             Auth(true);
-            using var response = await http.PostAsJsonAsync(Url("api/hosts/register"),
+            using var response = await hostHttp.PostAsJsonAsync(Url("api/hosts/register"),
                 new { deviceId = deviceId.Text.Trim(), displayName = displayName.Text.Trim() });
             response.EnsureSuccessStatusCode();
             hostRunning = true;
@@ -232,9 +237,9 @@ internal sealed class MainForm : Form
         try
         {
             Auth(true);
-            using var hb = await http.PostAsJsonAsync(Url("api/hosts/heartbeat"), new { deviceId = deviceId.Text.Trim() });
+            using var hb = await hostHttp.PostAsJsonAsync(Url("api/hosts/heartbeat"), new { deviceId = deviceId.Text.Trim() });
             hb.EnsureSuccessStatusCode();
-            using var response = await http.GetAsync(Url($"api/hosts/{Uri.EscapeDataString(deviceId.Text.Trim())}/requests/next"));
+            using var response = await hostHttp.GetAsync(Url($"api/hosts/{Uri.EscapeDataString(deviceId.Text.Trim())}/requests/next"));
             if (response.StatusCode == HttpStatusCode.NoContent) return;
             response.EnsureSuccessStatusCode();
             var item = await response.Content.ReadFromJsonAsync<SupportRequest>();
@@ -256,7 +261,7 @@ internal sealed class MainForm : Form
         try
         {
             Auth(true);
-            using var response = await http.PostAsJsonAsync(Url($"api/requests/{pendingRequest.Value:D}/decision"), new { approved });
+            using var response = await hostHttp.PostAsJsonAsync(Url($"api/requests/{pendingRequest.Value:D}/decision"), new { approved });
             response.EnsureSuccessStatusCode();
             incoming.Text = approved ? "Запрос разрешён. Передача экрана ещё не реализована в этой версии." : "Запрос отклонён.";
             hostStatus.Text = approved ? "Согласие зарегистрировано" : "Запрос отклонён";
@@ -275,7 +280,7 @@ internal sealed class MainForm : Form
         try
         {
             Auth(false);
-            using var response = await http.GetAsync(Url("api/devices"));
+            using var response = await clientHttp.GetAsync(Url("api/devices"));
             response.EnsureSuccessStatusCode();
             var items = await response.Content.ReadFromJsonAsync<List<DeviceInfo>>() ?? new();
             devices.Items.Clear();
@@ -303,7 +308,7 @@ internal sealed class MainForm : Form
         try
         {
             Auth(false);
-            using var response = await http.PostAsJsonAsync(Url("api/requests"), new
+            using var response = await clientHttp.PostAsJsonAsync(Url("api/requests"), new
             {
                 deviceId = device.DeviceId,
                 operatorName = operatorName.Text.Trim(),
