@@ -4,7 +4,7 @@
 #define AppExeName "FreedomRemoteAssistant.exe"
 
 [Setup]
-AppId={{B1A5B6E1-2C72-4C5C-9C36-FAFRA0000001}}
+AppId={{B1A5B6E1-2C72-4C5C-9C36-FAF0A0000001}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
