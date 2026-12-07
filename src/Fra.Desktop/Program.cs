@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace FreedomRemoteAssistant;
 
@@ -78,6 +79,7 @@ internal sealed class MainForm : Form
         AddRow(settings, "Имя специалиста", operatorName);
         AddRow(settings, "Организация", organization);
         theme.Items.AddRange(new object[] { "Системная", "Светлая", "Тёмная" });
+        theme.SelectedIndex = 0;
         AddRow(settings, "Цветовая схема", theme);
         theme.SelectedIndexChanged += (_, _) => ApplyTheme();
 
@@ -136,6 +138,7 @@ internal sealed class MainForm : Form
         hostTimer.Tick += async (_, _) => await PollHostAsync();
 
         LoadSettings();
+        ApplyTheme();
         FormClosed += (_, _) => { hostTimer.Stop(); hostHttp.Dispose(); clientHttp.Dispose(); };
     }
 
@@ -188,8 +191,8 @@ internal sealed class MainForm : Form
 
     private void ApplyTheme()
     {
-        bool dark = theme.SelectedIndex == 2 ||
-            (theme.SelectedIndex == 0 && Application.UserAppDataRegistry.GetValue("ThemeDark", 0) is int v && v == 1);
+        bool systemDark = Registry.GetValue(@"HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme", 1) is int light && light == 0;
+        bool dark = theme.SelectedIndex == 2 || (theme.SelectedIndex == 0 && systemDark);
         Color background = dark ? Color.FromArgb(22, 27, 31) : Color.FromArgb(248, 250, 249);
         Color surface = dark ? Color.FromArgb(35, 44, 48) : Color.FromArgb(232, 239, 235);
         Color foreground = dark ? Color.FromArgb(235, 242, 238) : Color.FromArgb(30, 40, 35);
