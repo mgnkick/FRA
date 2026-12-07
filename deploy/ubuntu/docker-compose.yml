@@ -1,0 +1,22 @@
+services:
+  fra-server:
+    build:
+      context: ../..
+      dockerfile: src/Fra.Server/Dockerfile
+    container_name: fra-server
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      FRA_DATA_FILE: /data/fra-directory.json
+    ports:
+      - "127.0.0.1:8091:8080"
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    volumes:
+      - fra-data:/data
+    tmpfs:
+      - /tmp
+volumes:
+  fra-data:
