@@ -9,13 +9,14 @@ services:
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:8080
       FRA_DATA_FILE: /data/fra-directory.json
+      FRA_TOKEN_FILE: /data/tokens.json
     ports:
       - "192.168.110.118:8091:8080"
     security_opt:
       - no-new-privileges:true
     read_only: true
     volumes:
-      - fra-data:/data
+      - ./data:/data
     tmpfs:
       - /tmp
 volumes:
