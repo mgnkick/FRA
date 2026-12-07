@@ -9,10 +9,10 @@ namespace FreedomRemoteAssistant;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        Application.Run(new MainForm(args));
     }
 }
 
@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
         "Freedom", "FRA", "settings.json");
     private readonly HttpClient hostHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
     private readonly HttpClient clientHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly TextBox server = new() { Text = "http://127.0.0.1:8091", Width = 360 };
+    private readonly TextBox server = new() { Text = "http://192.168.110.118:8091", Width = 360 };
     private readonly TextBox hostToken = new() { UseSystemPasswordChar = true, Width = 360 };
     private readonly TextBox operatorToken = new() { UseSystemPasswordChar = true, Width = 360 };
     private readonly TextBox deviceId = new() { Text = Environment.MachineName, Width = 260 };
@@ -47,8 +47,12 @@ internal sealed class MainForm : Form
     private Guid? pendingRequest;
     private bool hostRunning;
     private bool busy;
+    private readonly string launchMode;
 
-    public MainForm()
+    public MainForm(string[] args)
+    {
+        launchMode = args.Contains("--admin", StringComparer.OrdinalIgnoreCase) ? "admin" :
+            args.Contains("--host", StringComparer.OrdinalIgnoreCase) ? "host" : "both";
     {
         Text = "Freedom Remote Assistant";
         MinimumSize = new Size(760, 650);
@@ -61,7 +65,7 @@ internal sealed class MainForm : Form
         var header = new Label { Text = "FREEDOM  /  REMOTE ASSISTANT", AutoSize = true, Font = new Font("Segoe UI Semibold", 20F), ForeColor = Color.FromArgb(80, 210, 135) };
         var intro = new Label { Text = "Одно приложение. Выберите роли, которые нужны этому компьютеру. Можно включить обе.", AutoSize = true };
         var roles = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(12), BackColor = Color.FromArgb(35, 44, 48) };
-        roles.Controls.Add(new Label { Text = "РОЛИ ЭТОГО КОМПЬЮТЕРА", AutoSize = true, ForeColor = Color.FromArgb(80, 210, 135), Font = new Font("Segoe UI Semibold", 11F) });
+        roles.Visible = false; // Role selection is performed by the installer.
         roles.Controls.Add(enableHost);
         roles.Controls.Add(enableClient);
         var apply = new Button { Text = "Сохранить выбор ролей", AutoSize = true };
@@ -114,9 +118,12 @@ internal sealed class MainForm : Form
         clientStack.Controls.Add(clientStatus);
         clientTab.Controls.Add(clientStack);
 
+        configTab.Name = "Settings";
+        hostTab.Name = "Host";
+        clientTab.Name = "Admin";
         tabs.TabPages.Add(configTab);
-        tabs.TabPages.Add(hostTab);
-        tabs.TabPages.Add(clientTab);
+        if (launchMode is "host" or "both") tabs.TabPages.Add(hostTab);
+        if (launchMode is "admin" or "both") tabs.TabPages.Add(clientTab);
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(22) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -125,8 +132,7 @@ internal sealed class MainForm : Form
         heading.Controls.Add(header);
         heading.Controls.Add(intro);
         root.Controls.Add(heading, 0, 0);
-        root.Controls.Add(roles, 0, 1);
-        root.Controls.Add(tabs, 0, 2);
+        root.Controls.Add(tabs, 0, 1);
         Controls.Add(root);
 
         hostStart.Click += async (_, _) => await StartHostAsync();
@@ -227,8 +233,8 @@ internal sealed class MainForm : Form
 
     private void ApplyRoles()
     {
-        tabs.TabPages[1].Enabled = enableHost.Checked;
-        tabs.TabPages[2].Enabled = enableClient.Checked;
+        enableHost.Checked = launchMode is "host" or "both";
+        enableClient.Checked = launchMode is "admin" or "both";
         hostStart.Enabled = enableHost.Checked && !hostRunning;
         refresh.Enabled = enableClient.Checked;
         request.Enabled = enableClient.Checked && devices.SelectedItems.Count == 1;
