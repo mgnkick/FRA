@@ -215,11 +215,11 @@ internal sealed class MainForm : Form
                 control.BackColor = dark ? Color.FromArgb(18, 22, 25) : Color.White;
                 control.ForeColor = foreground;
             }
-            else if (control is Button)
+            else if (control is Button button)
             {
-                control.BackColor = dark ? Color.FromArgb(48, 61, 58) : Color.FromArgb(220, 235, 226);
-                control.ForeColor = foreground;
-                control.FlatStyle = FlatStyle.Flat;
+                button.BackColor = dark ? Color.FromArgb(48, 61, 58) : Color.FromArgb(220, 235, 226);
+                button.ForeColor = foreground;
+                button.FlatStyle = FlatStyle.Flat;
             }
             ApplyThemeToControls(control, background, surface, foreground, dark);
         }
