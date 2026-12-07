@@ -53,7 +53,6 @@ internal sealed class MainForm : Form
     {
         launchMode = args.Contains("--admin", StringComparer.OrdinalIgnoreCase) ? "admin" :
             args.Contains("--host", StringComparer.OrdinalIgnoreCase) ? "host" : "both";
-    {
         Text = "Freedom Remote Assistant";
         MinimumSize = new Size(760, 650);
         Size = new Size(900, 760);
