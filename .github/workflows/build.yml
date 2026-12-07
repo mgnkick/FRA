@@ -1,0 +1,33 @@
+name: Build Freedom Remote Assistant
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core-tests:
+    name: FRA Core and Server validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet build src/Fra.Core/Fra.Core.csproj -c Release
+      - run: dotnet build src/Fra.Server/Fra.Server.csproj -c Release
+  windows-desktop:
+    name: Windows x64 Desktop app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet restore src/Fra.Desktop/Fra.Desktop.csproj -r win-x64
+      - run: dotnet publish src/Fra.Desktop/Fra.Desktop.csproj -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Freedom-Remote-Assistant-win-x64
+          path: publish/*.exe
+          if-no-files-found: error
