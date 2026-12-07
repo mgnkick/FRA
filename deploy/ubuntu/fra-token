@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+DATA_DIR="${FRA_DATA_DIR:-/opt/fra-server/data}"
+TOKEN_FILE="$DATA_DIR/tokens.json"
+ACTION="${1:-help}"
+
+if [[ "$EUID" -ne 0 ]]; then
+  echo "Run as root: sudo fra ..." >&2
+  exit 1
+fi
+
+usage() {
+  cat <<'EOF'
+Freedom Remote Assistant — token administration
+
+  fra tokens                         list token metadata (never secrets)
+  fra token add admin NAME           create administrator token
+  fra token add user NAME            create limited user token
+  fra token add host NAME DEVICE_ID  create token restricted to one workstation
+  fra token revoke TOKEN_ID          revoke token
+  fra token rotate TOKEN_ID          replace token, preserving role/scope
+  fra token help                     show this help
+
+The token secret is displayed only once after creation/rotation.
+User tokens currently have no privileged API permissions.
+EOF
+}
+
+require_root() {
+  if [[ "$EUID" -ne 0 ]]; then
+    echo "Run as root: sudo fra ..." >&2
+    exit 1
+  fi
+}
+
+python3 - "$TOKEN_FILE" "$@" <<'PY'
+import datetime, hashlib, json, os, secrets, sys, tempfile, uuid
+
+path, *args = sys.argv[1:]
+def fail(message):
+    print(message, file=sys.stderr); sys.exit(2)
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+def load():
+    if not os.path.exists(path): return []
+    with open(path, encoding="utf-8") as f:
+        data=json.load(f)
+    if not isinstance(data,list): fail("Token store format invalid; refusing to overwrite.")
+    return data
+def save(items):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    os.chmod(os.path.dirname(path),0o700)
+    fd,tmp=tempfile.mkstemp(prefix=".tokens.",dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(items,f,ensure_ascii=False,indent=2); f.write("\n")
+            f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp,0o600); os.replace(tmp,path); os.chmod(path,0o600)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+def show(items):
+    if not items:
+        print("Токенов пока нет."); return
+    print(f"{'ID':<12} {'ROLE':<8} {'NAME':<24} {'DEVICE':<22} {'STATUS':<9} CREATED")
+    for x in items:
+        status="revoked" if x.get("revokedUtc") else "active"
+        print(f"{x['id']:<12} {x['role']:<8} {x['name'][:23]:<24} {(x.get('deviceId') or '-')[:21]:<22} {status:<9} {x['createdUtc']}")
+def create(role,name,device=None):
+    if role not in ("admin","user","host"): fail("Role must be admin, user or host.")
+    if not name or len(name)>80: fail("Name must contain 1..80 characters.")
+    if role=="host" and not device: fail("Host token requires DEVICE_ID.")
+    secret=secrets.token_urlsafe(48)
+    record={"id":uuid.uuid4().hex[:12],"name":name,"role":role,
+            "hash":hashlib.sha256(secret.encode()).hexdigest().upper(),
+            "createdUtc":now(),"revokedUtc":None,"deviceId":device}
+    items=load(); items.append(record); save(items)
+    print("Токен создан. Скопируйте секрет сейчас — повторно он не отображается.")
+    print("TOKEN_ID="+record["id"]); print("TOKEN="+secret)
+def main():
+    if not args or args[0] in ("help","--help","-h"): print(usage_text); return
+    items=load(); cmd=args[0]
+    if cmd=="tokens":
+        show(items); return
+    if cmd=="token" and len(args)>=2:
+        sub=args[1]
+        if sub=="help": print(usage_text); return
+        if sub=="add" and len(args) in (4,5):
+            role,name=args[2],args[3]; device=args[4] if len(args)==5 else None
+            create(role,name,device); return
+        if sub in ("revoke","rotate") and len(args)==3:
+            target=args[2]
+            record=next((x for x in items if x["id"]==target),None)
+            if not record: fail("Token ID not found.")
+            if record.get("revokedUtc"): fail("Token already revoked.")
+            if sub=="revoke":
+                record["revokedUtc"]=now(); save(items); print("Token revoked."); return
+            record["revokedUtc"]=now(); save(items)
+            create(record["role"],record["name"],record.get("deviceId")); return
+    fail("Invalid command. Run: fra token help")
+usage_text="""Freedom Remote Assistant — token administration
+
+  fra tokens                         list token metadata
+  fra token add admin NAME           create administrator token
+  fra token add user NAME            create limited user token
+  fra token add host NAME DEVICE_ID  create workstation-scoped Host token
+  fra token revoke TOKEN_ID          revoke token
+  fra token rotate TOKEN_ID          replace token
+  fra token help                     show help
+"""
+main()
+PY
