@@ -5,6 +5,11 @@ DATA_DIR="${FRA_DATA_DIR:-/opt/fra-server/data}"
 TOKEN_FILE="$DATA_DIR/tokens.json"
 ACTION="${1:-help}"
 
+if [[ "$EUID" -ne 0 ]]; then
+  echo "Run as root: sudo fra ..." >&2
+  exit 1
+fi
+
 usage() {
   cat <<'EOF'
 Freedom Remote Assistant — token administration
