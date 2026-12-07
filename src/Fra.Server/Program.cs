@@ -104,13 +104,35 @@ public sealed class TokenStore
                 var records = JsonSerializer.Deserialize<List<TokenRecord>>(File.ReadAllText(_path)) ?? [];
                 var record = records.FirstOrDefault(x => x.RevokedUtc is null &&
                     CryptographicOperations.FixedTimeEquals(Convert.FromHexString(x.Hash), Convert.FromHexString(hash)));
-                return record is not null && allowedRoles.Contains(record.Role, StringComparer.Ordinal) ? record : null;
+                if (record is not null)
+                    return allowedRoles.Contains(record.Role, StringComparer.Ordinal) ? record : null;
+
+                // Temporary compatibility: keep the old shared credentials working only
+                // until the first individual token is provisioned. Once the token store
+                // contains any record, shared environment credentials are disabled.
+                if (records.Count == 0)
+                {
+                    var legacyRole = MatchesLegacy(secret, "FRA_HOST_TOKEN") ? "host" :
+                        MatchesLegacy(secret, "FRA_OPERATOR_TOKEN") ? "admin" : null;
+                    if (legacyRole is not null && allowedRoles.Contains(legacyRole, StringComparer.Ordinal))
+                        return new TokenRecord("legacy", "Legacy shared credential", legacyRole, hash, DateTimeOffset.UtcNow);
+                }
+                return null;
             }
             catch (Exception ex) when (ex is IOException or JsonException or FormatException)
             {
                 throw new InvalidOperationException("FRA token store cannot be read safely.", ex);
             }
         }
+    }
+
+    private static bool MatchesLegacy(string supplied, string key)
+    {
+        var expected = Environment.GetEnvironmentVariable(key);
+        if (string.IsNullOrWhiteSpace(expected)) return false;
+        var a = Encoding.UTF8.GetBytes(supplied);
+        var b = Encoding.UTF8.GetBytes(expected);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 }
 
