@@ -1,42 +1,54 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<CorporateDirectory>();
+builder.Services.AddSingleton<TokenStore>();
 var app = builder.Build();
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "FRA Corporate Server", version = 1 }));
+app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "FRA Corporate Server", version = 2 }));
 
-app.MapPost("/api/hosts/register", (HostRegistration request, HttpRequest http, CorporateDirectory directory) =>
+app.MapGet("/api/me", (HttpRequest http, TokenStore tokens) =>
 {
-    if (!Authorized(http, "FRA_HOST_TOKEN"))
-        return Results.Unauthorized();
+    var token = tokens.Authenticate(http, "admin", "host", "user");
+    return token is null ? Results.Unauthorized() : Results.Ok(new { token.Id, token.Name, token.Role });
+});
+
+app.MapPost("/api/hosts/register", (HostRegistration request, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
+{
+    var token = tokens.Authenticate(http, "host", "admin");
+    if (token is null) return Results.Unauthorized();
     if (string.IsNullOrWhiteSpace(request.DeviceId) || request.DeviceId.Length > 100 ||
         string.IsNullOrWhiteSpace(request.DisplayName) || request.DisplayName.Length > 120)
         return Results.BadRequest(new { error = "Invalid device registration." });
+    if (token.Role == "host" && !string.IsNullOrWhiteSpace(token.DeviceId) &&
+        !token.DeviceId.Equals(request.DeviceId.Trim(), StringComparison.OrdinalIgnoreCase))
+        return Results.Forbid();
 
     directory.Register(request.DeviceId.Trim(), request.DisplayName.Trim());
     return Results.Ok(new { registered = true, heartbeatSeconds = 15 });
 });
 
-app.MapPost("/api/hosts/heartbeat", (HostHeartbeat request, HttpRequest http, CorporateDirectory directory) =>
+app.MapPost("/api/hosts/heartbeat", (HostHeartbeat request, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (!Authorized(http, "FRA_HOST_TOKEN"))
-        return Results.Unauthorized();
+    var token = tokens.Authenticate(http, "host", "admin");
+    if (token is null) return Results.Unauthorized();
+    if (token.Role == "host" && !string.IsNullOrWhiteSpace(token.DeviceId) &&
+        !token.DeviceId.Equals(request.DeviceId, StringComparison.OrdinalIgnoreCase))
+        return Results.Forbid();
     return directory.Heartbeat(request.DeviceId) ? Results.Ok(new { ok = true }) : Results.NotFound();
 });
 
-app.MapGet("/api/devices", (HttpRequest http, CorporateDirectory directory) =>
+app.MapGet("/api/devices", (HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (!Authorized(http, "FRA_OPERATOR_TOKEN"))
-        return Results.Unauthorized();
+    if (tokens.Authenticate(http, "admin") is null) return Results.Unauthorized();
     return Results.Ok(directory.List());
 });
 
-app.MapPost("/api/requests", (CreateSupportRequest request, HttpRequest http, CorporateDirectory directory) =>
+app.MapPost("/api/requests", (CreateSupportRequest request, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (!Authorized(http, "FRA_OPERATOR_TOKEN"))
-        return Results.Unauthorized();
+    if (tokens.Authenticate(http, "admin") is null) return Results.Unauthorized();
     if (string.IsNullOrWhiteSpace(request.DeviceId) || request.DeviceId.Length > 100 ||
         string.IsNullOrWhiteSpace(request.OperatorName) || request.OperatorName.Length > 120 ||
         (request.Organization?.Length ?? 0) > 120)
@@ -47,18 +59,20 @@ app.MapPost("/api/requests", (CreateSupportRequest request, HttpRequest http, Co
     return item is null ? Results.NotFound(new { error = "Computer is not registered or offline." }) : Results.Ok(item);
 });
 
-app.MapGet("/api/hosts/{deviceId}/requests/next", (string deviceId, HttpRequest http, CorporateDirectory directory) =>
+app.MapGet("/api/hosts/{deviceId}/requests/next", (string deviceId, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (!Authorized(http, "FRA_HOST_TOKEN"))
-        return Results.Unauthorized();
+    var token = tokens.Authenticate(http, "host", "admin");
+    if (token is null) return Results.Unauthorized();
+    if (token.Role == "host" && !string.IsNullOrWhiteSpace(token.DeviceId) &&
+        !token.DeviceId.Equals(deviceId, StringComparison.OrdinalIgnoreCase))
+        return Results.Forbid();
     var item = directory.NextRequest(deviceId);
     return item is null ? Results.NoContent() : Results.Ok(item);
 });
 
-app.MapPost("/api/requests/{requestId:guid}/decision", (Guid requestId, ConsentDecision decision, HttpRequest http, CorporateDirectory directory) =>
+app.MapPost("/api/requests/{requestId:guid}/decision", (Guid requestId, ConsentDecision decision, HttpRequest http, TokenStore tokens, CorporateDirectory directory) =>
 {
-    if (!Authorized(http, "FRA_HOST_TOKEN"))
-        return Results.Unauthorized();
+    if (tokens.Authenticate(http, "host", "admin") is null) return Results.Unauthorized();
     return directory.Decide(requestId, decision.Approved)
         ? Results.Ok(new { accepted = true })
         : Results.NotFound(new { error = "Request not found, expired or already answered." });
@@ -66,17 +80,38 @@ app.MapPost("/api/requests/{requestId:guid}/decision", (Guid requestId, ConsentD
 
 app.Run();
 
-static bool Authorized(HttpRequest request, string keyName)
-{
-    var expected = Environment.GetEnvironmentVariable(keyName);
-    if (string.IsNullOrWhiteSpace(expected)) return false;
-    var supplied = request.Headers.Authorization.ToString();
-    if (!supplied.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return false;
+public sealed record TokenRecord(string Id, string Name, string Role, string Hash, DateTimeOffset CreatedUtc,
+    DateTimeOffset? RevokedUtc = null, string? DeviceId = null);
 
-    var suppliedBytes = System.Text.Encoding.UTF8.GetBytes(supplied[7..]);
-    var expectedBytes = System.Text.Encoding.UTF8.GetBytes(expected);
-    return suppliedBytes.Length == expectedBytes.Length &&
-           CryptographicOperations.FixedTimeEquals(suppliedBytes, expectedBytes);
+public sealed class TokenStore
+{
+    private readonly string _path;
+    private readonly object _gate = new();
+    public TokenStore(IConfiguration configuration) => _path = configuration["FRA_TOKEN_FILE"] ?? "/data/tokens.json";
+
+    public TokenRecord? Authenticate(HttpRequest request, params string[] allowedRoles)
+    {
+        var header = request.Headers.Authorization.ToString();
+        if (!header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;
+        var secret = header[7..].Trim();
+        if (secret.Length < 32 || secret.Length > 512) return null;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        lock (_gate)
+        {
+            if (!File.Exists(_path)) return null;
+            try
+            {
+                var records = JsonSerializer.Deserialize<List<TokenRecord>>(File.ReadAllText(_path)) ?? [];
+                var record = records.FirstOrDefault(x => x.RevokedUtc is null &&
+                    CryptographicOperations.FixedTimeEquals(Convert.FromHexString(x.Hash), Convert.FromHexString(hash)));
+                return record is not null && allowedRoles.Contains(record.Role, StringComparer.Ordinal) ? record : null;
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or FormatException)
+            {
+                throw new InvalidOperationException("FRA token store cannot be read safely.", ex);
+            }
+        }
+    }
 }
 
 public sealed record HostRegistration(string DeviceId, string DisplayName);
@@ -105,11 +140,7 @@ public sealed class CorporateDirectory
 
     public void Register(string id, string name)
     {
-        lock (_gate)
-        {
-            _devices[id] = new DeviceInfo(id, name, DateTimeOffset.UtcNow, true);
-            Save();
-        }
+        lock (_gate) { _devices[id] = new DeviceInfo(id, name, DateTimeOffset.UtcNow, true); Save(); }
     }
 
     public bool Heartbeat(string id)
@@ -118,8 +149,7 @@ public sealed class CorporateDirectory
         {
             if (!_devices.TryGetValue(id, out var item)) return false;
             _devices[id] = item with { LastSeenUtc = DateTimeOffset.UtcNow, Online = true };
-            Save();
-            return true;
+            Save(); return true;
         }
     }
 
@@ -138,15 +168,10 @@ public sealed class CorporateDirectory
         lock (_gate)
         {
             var cutoff = DateTimeOffset.UtcNow - DeviceOnlineWindow;
-            var device = _devices.Values.FirstOrDefault(d =>
-                d.DeviceId.Equals(id, StringComparison.OrdinalIgnoreCase) && d.LastSeenUtc >= cutoff);
-            if (device is null) return null;
-
+            if (!_devices.Values.Any(d => d.DeviceId.Equals(id, StringComparison.OrdinalIgnoreCase) && d.LastSeenUtc >= cutoff)) return null;
             var now = DateTimeOffset.UtcNow;
             var item = new SupportRequest(Guid.NewGuid(), id, operatorName, organization, now, now + RequestLifetime);
-            _requests[item.RequestId] = item;
-            Save();
-            return item;
+            _requests[item.RequestId] = item; Save(); return item;
         }
     }
 
@@ -155,10 +180,8 @@ public sealed class CorporateDirectory
         lock (_gate)
         {
             RemoveExpiredRequests();
-            return _requests.Values
-                .Where(r => r.DeviceId.Equals(id, StringComparison.OrdinalIgnoreCase) &&
-                            !_decisions.ContainsKey(r.RequestId))
-                .OrderBy(r => r.CreatedUtc).FirstOrDefault();
+            return _requests.Values.Where(r => r.DeviceId.Equals(id, StringComparison.OrdinalIgnoreCase) &&
+                !_decisions.ContainsKey(r.RequestId)).OrderBy(r => r.CreatedUtc).FirstOrDefault();
         }
     }
 
@@ -168,23 +191,15 @@ public sealed class CorporateDirectory
         {
             RemoveExpiredRequests();
             if (!_requests.ContainsKey(id) || _decisions.ContainsKey(id)) return false;
-            _decisions[id] = approved;
-            Save();
-            return true;
+            _decisions[id] = approved; Save(); return true;
         }
     }
 
     private void RemoveExpiredRequests()
     {
-        var now = DateTimeOffset.UtcNow;
-        var expired = _requests.Values.Where(r => r.ExpiresUtc <= now).Select(r => r.RequestId).ToArray();
-        if (expired.Length == 0) return;
-        foreach (var id in expired)
-        {
-            _requests.Remove(id);
-            _decisions.Remove(id);
-        }
-        Save();
+        var expired = _requests.Values.Where(r => r.ExpiresUtc <= DateTimeOffset.UtcNow).Select(r => r.RequestId).ToArray();
+        foreach (var id in expired) { _requests.Remove(id); _decisions.Remove(id); }
+        if (expired.Length > 0) Save();
     }
 
     private void Load()
@@ -192,30 +207,24 @@ public sealed class CorporateDirectory
         if (!File.Exists(_storagePath)) return;
         try
         {
-            var json = File.ReadAllText(_storagePath);
-            var state = JsonSerializer.Deserialize<DirectoryState>(json);
+            var state = JsonSerializer.Deserialize<DirectoryState>(File.ReadAllText(_storagePath));
             if (state is null) return;
-            foreach (var device in state.Devices) _devices[device.DeviceId] = device;
-            foreach (var request in state.Requests)
-                if (request.ExpiresUtc > DateTimeOffset.UtcNow) _requests[request.RequestId] = request;
-            foreach (var decision in state.Decisions)
-                if (_requests.ContainsKey(decision.RequestId)) _decisions[decision.RequestId] = decision.Approved;
+            foreach (var d in state.Devices) _devices[d.DeviceId] = d;
+            foreach (var r in state.Requests) if (r.ExpiresUtc > DateTimeOffset.UtcNow) _requests[r.RequestId] = r;
+            foreach (var d in state.Decisions) if (_requests.ContainsKey(d.RequestId)) _decisions[d.RequestId] = d.Approved;
         }
-        catch (JsonException ex)
-        {
-            throw new InvalidOperationException($"FRA directory data is invalid: {_storagePath}", ex);
-        }
+        catch (JsonException ex) { throw new InvalidOperationException($"FRA directory data is invalid: {_storagePath}", ex); }
     }
 
     private void Save()
     {
-        var directory = Path.GetDirectoryName(_storagePath);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        var dir = Path.GetDirectoryName(_storagePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var state = new DirectoryState(_devices.Values.ToArray(), _requests.Values.ToArray(),
-            _decisions.Select(pair => new DecisionEntry(pair.Key, pair.Value)).ToArray());
-        var temporaryPath = _storagePath + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(state));
-        File.Move(temporaryPath, _storagePath, true);
+            _decisions.Select(x => new DecisionEntry(x.Key, x.Value)).ToArray());
+        var temp = _storagePath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(state));
+        File.Move(temp, _storagePath, true);
     }
 
     private sealed record DirectoryState(DeviceInfo[] Devices, SupportRequest[] Requests, DecisionEntry[] Decisions);
