@@ -8,3 +8,6 @@
 *.pfx
 *.p12
 *.key
+
+# Local FRA server data and credentials
+deploy/ubuntu/data/
