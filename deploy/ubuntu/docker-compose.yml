@@ -3,7 +3,7 @@ services:
     build:
       context: ../..
       dockerfile: src/Fra.Server/Dockerfile
-    container_name: fra-server
+    container_name: fra-server-v2
     restart: unless-stopped
     env_file: [.env]
     environment:
